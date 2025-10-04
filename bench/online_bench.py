@@ -59,23 +59,12 @@ def parse_args():
     
     return parser.parse_args()
     
-if __name__ == '__main__':
-    args = parse_args()
-    
-    num_reqs = args.num_reqs
-    request_rate = args.request_rate
-    max_input_len = args.max_input_len
-    max_output_len = args.max_output_len
-    
-    path = os.path.expanduser("~/checkpoints/Qwen3-4B-Instruct-2507")
-    llm = LLM(model=path, enforce_eager=False, max_model_len=4096)
-    prompts = [[random.randint(0, 10000) for _ in range(random.randint(100, max_input_len))] for _ in range(num_reqs)]
-    sampling_params = [SamplingParams(temperature=0.7, ignore_eos=True, max_tokens=random.randint(100, max_output_len)) for _ in range(num_reqs)]
-    
-    # simulate online requests
-    intervals = np.random.poisson(lam=1.0 / request_rate, size=num_reqs)
-    arrive_times = np.cumsum(intervals, dtype=np.float32)
-    
+def online_bench(
+    llm: LLM,
+    prompts: list[list[int]],
+    sampling_params: list[SamplingParams],
+    arrive_times: list[float],
+):
     num_reqs_sent = 0
     requests: dict[int, Request] = {}
     start = time.perf_counter()
@@ -100,7 +89,7 @@ if __name__ == '__main__':
                 
             for req_id, generation in outputs:
                 requests[req_id].finish(generation)
-
+                
     end = time.perf_counter()
     total_time = end - start
 
@@ -112,9 +101,54 @@ if __name__ == '__main__':
     latency = sum((req.latency for req in requests.values())) / num_reqs
     throughput = num_generation_tokens / total_time
     
+    metrics = {
+        "num_generation_tokens": num_generation_tokens,
+        "total_time": total_time,
+        "avg_latency": latency,
+        "TTFT": TTFT * 1000,
+        "TPOT": TPOT * 1000,
+        "throughput": throughput
+    }
+    
+    return metrics
+    
+    
+if __name__ == '__main__':
+    args = parse_args()
+    
+    num_reqs = args.num_reqs
+    request_rate = args.request_rate
+    max_input_len = args.max_input_len
+    max_output_len = args.max_output_len
+    
+    path = os.path.expanduser("~/checkpoints/Qwen3-4B-Instruct-2507")
+    llm = LLM(model=path, enforce_eager=False, max_model_len=4096)
+    prompts = [[random.randint(0, 10000) for _ in range(random.randint(100, max_input_len))] for _ in range(num_reqs)]
+    sampling_params = [SamplingParams(temperature=0.7, ignore_eos=True, max_tokens=random.randint(100, max_output_len)) for _ in range(num_reqs)]
+    
+    # simulate online requests
+    intervals = np.random.poisson(lam=1.0 / request_rate, size=num_reqs)
+    arrive_times = np.cumsum(intervals, dtype=np.float32)
+    
+    metrics = online_bench(
+        llm=llm,
+        prompts=prompts,
+        sampling_params=sampling_params,
+        arrive_times=arrive_times
+    )
+    
+    num_generation_tokens = metrics["num_generation_tokens"]
+    total_time = metrics["total_time"]
+    latency = metrics["avg_latency"]
+    TTFT = metrics["TTFT"]
+    TPOT = metrics["TPOT"]
+    throughput = metrics["throughput"]
+    
     print(f'Total: {num_generation_tokens} toks')
     print(f'Total Time: {total_time:.2f} s')
     print(f'Avg Latency: {latency:.2f} s')
-    print(f'TTFT: {(TTFT * 1000):.2f} ms')
-    print(f'TPOT: {(TPOT * 1000):.2f} ms/tok')
+    print(f'TTFT: {TTFT:.2f} ms')
+    print(f'TPOT: {TPOT:.2f} ms/tok')
     print(f'Throughput: {throughput:.2f} toks/s')
+
+    
